@@ -6,16 +6,16 @@ import { cors, authorize } from "./_pluggy.js";
 // Tenta novamente de forma automática quando o modelo está sobrecarregado,
 // e cai para um modelo alternativo se o principal continuar indisponível.
 
-const PRIMARY = process.env.GEMINI_MODEL || "gemini-flash-lite-latest";
-// Cascata com modelos ATUAIS (Gemini 3, out/2026). Os "lite" vêm primeiro:
-// são rápidos e têm mais capacidade livre em horário de pico. Flash como reforço.
+const PRIMARY = process.env.GEMINI_MODEL || "gemini-flash-latest";
+// Cascata com modelos ATUAIS (Gemini 3). Os FLASH (mais fortes) vêm primeiro
+// para maximizar o acerto na leitura; os "lite" ficam como reserva/velocidade.
 const CASCADE = [
-  "gemini-flash-lite-latest",
+  "gemini-flash-latest",   // flash forte: melhor acerto em faturas/extratos
+  "gemini-3.6-flash",
+  "gemini-3.5-flash",
+  "gemini-flash-lite-latest", // lite como reserva (mais rápido / mais capacidade em pico)
   "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
-  "gemini-flash-latest",
-  "gemini-3.5-flash",
-  "gemini-3.6-flash",
 ];
 // Ignora automaticamente famílias já aposentadas (2.5 / 2.0 / 1.5),
 // mesmo que GEMINI_MODEL ainda esteja com um valor antigo.
@@ -32,6 +32,12 @@ Para cada compra retorne:
 - valor_parcela: valor desta parcela, em número decimal com ponto
 
 Regras importantes:
+- Leia TODAS as páginas e TODAS as linhas de compras, sem pular nenhuma (inclusive as que continuam na página seguinte).
+- Cada linha de compra é UM item; não junte linhas diferentes nem duplique a mesma compra.
+- Formatos de parcela que podem aparecer: "3/10", "03/10", "PARC 3/10", "Parcela 3 de 10", "(3/10)".
+- Datas podem vir como DD/MM, DD/MM/AAAA ou "DD MMM" — converta sempre para YYYY-MM-DD.
+- Se uma linha não tiver um valor claro de compra, ignore-a.
+- Limpe a descrição deixando o nome do estabelecimento (remova códigos, asteriscos e lixo), mas sem inventar.
 - Valores SEMPRE como número decimal com ponto. Nunca use "R$" nem vírgula.
 - Quando a linha indicar parcelamento (ex.: "03/10", "PARC 3/10", "3 de 10"), preencha parcela_atual e parcelas_total.
 - Se o valor_total não estiver explícito numa compra parcelada, calcule valor_parcela multiplicado por parcelas_total.
@@ -82,6 +88,9 @@ Para cada movimentação retorne:
 - tipo: "entrada" se o dinheiro ENTROU na conta (Pix recebido, TED/DOC recebido, depósito, salário, rendimento, estorno, crédito); "saida" se o dinheiro SAIU (Pix enviado, compra no débito, saque, pagamento de conta/boleto, tarifa, débito automático, transferência enviada).
 
 Regras importantes:
+- Leia TODAS as páginas e TODAS as linhas de movimentação, sem pular nenhuma.
+- Cada linha é UM lançamento; não junte nem duplique.
+- Datas podem vir como DD/MM, DD/MM/AAAA ou "DD MMM" — converta para YYYY-MM-DD.
 - valor SEMPRE positivo e com ponto decimal. O sinal (entrada/saída) vai no campo "tipo".
 - IGNORE linhas de saldo (saldo anterior, saldo do dia, saldo disponível, saldo total) — não são movimentações.
 - Não invente lançamentos; extraia apenas o que está no extrato.
