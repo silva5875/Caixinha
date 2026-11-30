@@ -2952,7 +2952,7 @@ function faturaPreview(data){
     <p class="hint">A parcela deste mês vira gasto normal; as futuras viram <b>previsto</b>. Se o cartão for novo, ele é criado automaticamente. Os lançamentos aparecem todos juntos; a separação por cartão fica na aba Contas.</p>
     <div class="sheet-actions"><button class="btn ghost" id="fCancel">Cancelar</button><button class="btn" id="fImport">Importar</button></div>`);
   $('#fCancel').onclick=closeSheet;
-  $('#fImport').onclick=()=>applyFatura(compras,suggested,vencimento);
+  $('#fImport').onclick=()=>applyFatura(compras,suggested,vencimento,Number(data.limite_total)||0);
 }
 
 function resolveCard(sel,suggested,vencimento){
@@ -2977,10 +2977,12 @@ function ensureSubscription(name,amount,ry,rm){
   return {id:sub.id,created:true};
 }
 
-function applyFatura(compras,suggested,vencimento){
+function applyFatura(compras,suggested,vencimento,limite){
   const refStr=$('#fRef').value||monthValue(null);
   const [ry,rm]=refStr.split('-').map(Number);
   const cardId=resolveCard($('#fCard').value,suggested,vencimento);
+  let limitMsg='';
+  if(limite>0){ const cc=cardById(cardId); if(cc && (!cc.limit || Math.abs((cc.limit||0)-limite)>=0.5)){ cc.limit=Math.round(limite*100)/100; limitMsg=`\nLimite do cartão atualizado para ${brl(cc.limit)}.`; } }
   const outOther=S.categories.find(c=>c.kind==='expense'&&c.name==='Outros')?.id;
   const assinCat=S.categories.find(c=>c.kind==='expense'&&c.name==='Assinaturas')?.id;
   const have=new Set(S.transactions.map(t=>t.extId).filter(Boolean));
@@ -3014,6 +3016,7 @@ function applyFatura(compras,suggested,vencimento){
   let msg=`Importado em "${cardName}": ${realN} lançamento(s) deste mês · ${prevN} parcela(s) futura(s).`;
   if(dupN)msg+=`\n${dupN} ignorada(s) por já existirem.`;
   if(subN)msg+=`\n${subN} assinatura(s) detectada(s) na aba Recorrentes.`;
+  if(limitMsg)msg+=limitMsg;
   importFaturaDone(cardId,msg);
 }
 function importFaturaDone(cardId,msg){
