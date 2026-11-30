@@ -41,7 +41,7 @@ Regras importantes:
 - Se identificar o vencimento ou o mês de referência da fatura, inclua em fatura_vencimento (YYYY-MM-DD).
 - Identifique o banco/emissor do cartão (ex.: Nubank, Banco Inter, Itaú, Bradesco, C6 Bank, Santander, Caixa, BTG, XP, PicPay, Will, Neon, etc.) e coloque em "emissor".
 - Se aparecerem os 4 últimos dígitos do cartão, coloque em "cartao_final" (só os 4 dígitos).
-- Se identificar a bandeira (Visa, Mastercard, Elo, Amex, Hipercard), coloque em "bandeira".`;
+- Se identificar a bandeira (Visa, Mastercard, Elo, Amex, Hipercard), coloque em "bandeira".\n- Se aparecer o limite de crédito TOTAL do cartão (ex.: "Limite de crédito total", "Limite total"), coloque o valor em "limite_total" (apenas número, sem R$). NÃO use o limite disponível/restante; use o limite TOTAL. Se não aparecer, omita.`;
 
 const SCHEMA = {
   type: "object",
@@ -50,6 +50,7 @@ const SCHEMA = {
     emissor: { type: "string" },
     cartao_final: { type: "string" },
     bandeira: { type: "string" },
+    limite_total: { type: "number" },
     compras: {
       type: "array",
       items: {
@@ -221,6 +222,7 @@ export default async function handler(req, res) {
           emissor: parsed.emissor || null,
           cartao_final: parsed.cartao_final || null,
           bandeira: parsed.bandeira || null,
+          limite_total: Number(parsed.limite_total) > 0 ? Number(parsed.limite_total) : null,
           compras,
           modelo: model,
         });
