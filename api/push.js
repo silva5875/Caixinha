@@ -60,6 +60,9 @@ function remindersFor(data, mode) {
 
   // fatura fechando (útil nos dois modos; só de manhã)
   if (!evening) cards.forEach((c) => { if (c.closingDay) { const dd = dUntil(c.closingDay); if (dd <= 2) out.push({ tag: "fecha-" + c.id, title: "Fatura do " + (c.name || "cartão"), body: "fecha " + quando(dd) + " — lembre de importar" }); } });
+  // aviso de limite do cartão (comprometido = fatura + parcelas futuras); só de manhã p/ não repetir muito
+  const cardUsed = (c) => { let u = cardInvoice(c.id); tx.forEach((t) => { if (t.card === c.id && t.type === "expense" && t.previsto) u += (+t.amount || 0); }); return u; };
+  if (!evening) cards.forEach((c) => { if (c.limit > 0) { const u = cardUsed(c); const pct = Math.round(u / c.limit * 100); if (pct >= 70) out.push({ tag: "limite-" + c.id, title: "Limite do " + (c.name || "cartão"), body: pct + "% do limite usado · " + brl(u) + " de " + brl(c.limit) }); } });
 
   if (payDay) {
     // ---- MODO "dia de pagamento" (ex.: paga tudo todo dia 5) ----
