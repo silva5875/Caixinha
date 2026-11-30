@@ -595,6 +595,14 @@ function cardInvoice(card){
   S.transactions.forEach(t=>{ if(t.card===card.id&&t.type==='expense'&&!t.paid&&!t.previsto)sum+=t.amount; });
   return sum;
 }
+// comprometido no limite = fatura em aberto + parcelas futuras previstas
+function cardUsed(card){
+  let u=cardInvoice(card);
+  S.transactions.forEach(t=>{ if(t.card===card.id&&t.type==='expense'&&t.previsto)u+=t.amount; });
+  return u;
+}
+function limitColor(pct){ return pct>=90?'var(--neg)':(pct>=70?'#D99A2B':'var(--accent)'); }
+const LIMIT_WARN=0.70;
 
 /* ---------- rendering ---------- */
 let charts={};
@@ -763,9 +771,11 @@ function viewOverview(){
     </div>`).join('')}
   </section>`:'';
   const budgetWarns=computeAlerts().filter(a=>a.includes('Orçamento'));
-  const warnHtml=budgetWarns.length?`<section class="card" style="padding:12px 14px;margin-bottom:14px;border-left:4px solid var(--neg)">
+  const limitWarns=S.cards.filter(c=>c.limit>0&&cardUsed(c)/c.limit>=LIMIT_WARN).map(c=>`Cartão ${c.name}: ${Math.round(cardUsed(c)/c.limit*100)}% do limite usado`);
+  const allWarns=budgetWarns.concat(limitWarns);
+  const warnHtml=allWarns.length?`<section class="card" style="padding:12px 14px;margin-bottom:14px;border-left:4px solid var(--neg)">
     <div style="font-size:12px;font-weight:600;color:var(--neg);margin-bottom:6px">Atenção</div>
-    ${budgetWarns.map(a=>`<div style="font-size:13px;padding:3px 0">${esc(a)}</div>`).join('')}
+    ${allWarns.map(a=>`<div style="font-size:13px;padding:3px 0">${esc(a)}</div>`).join('')}
   </section>`:'';
   const pendBills=[...(S.bills||[])].sort((a,b)=>a.due.localeCompare(b.due));
   const billsHtml=pendBills.length?`<section class="card" style="padding:12px 14px;margin-bottom:14px" data-openbills>
@@ -1163,14 +1173,16 @@ function viewAccounts(){
       <div class="right"><div class="v num" style="color:${b>=0?'var(--ink)':'var(--neg)'}">${brl(b)}</div></div>
     </div>`;}).join('');
   const cardRows=S.cards.map(c=>{
-    const used=cardInvoice(c);const pct=c.limit?Math.min(used/c.limit*100,100):0;
+    const used=cardInvoice(c); const comp=cardUsed(c); const pct=c.limit?Math.min(comp/c.limit*100,100):0;
+    const extra=comp-used;
     return `<div class="accrow" data-carddetail="${c.id}" style="display:block;cursor:pointer">
       <div style="display:flex;align-items:center;gap:12px">
         <div class="swatch" style="background:${swBg(c)};color:${swFg(c)}">${esc((c.name||'?')[0].toUpperCase())}</div>
         <div class="mid"><div class="nm">${esc(c.name)}</div><div class="meta">fatura aberta · fecha dia ${c.closingDay||'—'}</div></div>
         <div class="right"><div class="v num">${brl(used)}</div><div style="font-size:11px;color:var(--muted)">de ${c.limit?brl(c.limit):'—'}</div></div>
       </div>
-      <div class="bar-mini"><span class="${pct>85?'warn':''}" style="width:${pct}%"></span></div>
+      ${c.limit?`<div class="bar-mini"><span style="width:${pct}%;background:${limitColor(pct)}"></span></div>
+      <div style="font-size:10px;color:var(--muted);margin-top:3px">${Math.round(pct)}% do limite${extra>0?' · inclui '+brl(extra)+' em parcelas futuras':''}</div>`:''}
     </div>`;}).join('');
   return `
   ${eyeBtn()}
@@ -1600,8 +1612,9 @@ function openCardDetail(id){
   const items=S.transactions.filter(t=>t.card===c.id&&t.type==='expense'&&!t.paid&&!t.previsto).sort((a,b)=>b.date.localeCompare(a.date));
   const used=items.reduce((s,t)=>s+t.amount,0);
   const prevCount=S.transactions.filter(t=>t.card===c.id&&t.type==='expense'&&t.previsto).length;
-  const pct=c.limit?Math.min(used/c.limit*100,100):0;
-  const avail=c.limit?Math.max(c.limit-used,0):null;
+  const comp=cardUsed(c);
+  const pct=c.limit?Math.min(comp/c.limit*100,100):0;
+  const avail=c.limit?Math.max(c.limit-comp,0):null;
   openSheet(`
     <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px">
       <div class="swatch" style="background:${swBg(c)};color:${swFg(c)}">${esc((c.name||'?')[0].toUpperCase())}</div>
@@ -1612,9 +1625,10 @@ function openCardDetail(id){
       <div><div style="font-size:12px;color:var(--muted);font-weight:600">Total em aberto</div>
         <div style="font-size:12px;color:var(--muted);margin-top:4px">${items.length} lançamento(s)${prevCount?' · '+prevCount+' parcela(s) futura(s)':''}</div></div>
       <div class="v num" style="color:var(--neg)">${brl(used)}</div></div>
-    ${c.limit?`<div class="bar-mini"><span class="${pct>85?'warn':''}" style="width:${pct}%"></span></div>
+    ${c.limit?`<div class="bar-mini"><span style="width:${pct}%;background:${limitColor(pct)}"></span></div>
     <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin:6px 2px 0">
-      <span>limite ${brl(c.limit)}</span><span>disponível ${brl(avail)}</span></div>`:''}
+      <span>comprometido ${brl(comp)} (${Math.round(pct)}%)</span><span>disponível ${brl(avail)}</span></div>
+    <div style="font-size:11px;color:var(--muted);margin:2px 2px 0">limite ${brl(c.limit)} · inclui fatura + parcelas futuras</div>`:''}
     <div style="display:flex;gap:18px;font-size:12px;color:var(--muted);margin:14px 2px 2px">
       ${c.closingDay?`<span>Fecha dia <b style="color:var(--ink)">${c.closingDay}</b></span>`:''}
       ${c.dueDay?`<span>Vence dia <b style="color:var(--ink)">${c.dueDay}</b></span>`:''}
