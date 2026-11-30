@@ -408,6 +408,7 @@ function seedEmpty(){
     partnerName:'',
     notifOff:false,
     payDay:0,
+    bills:[],
     menuUse:{},
     catMemory:{},
     displayName:'',
@@ -510,6 +511,7 @@ function sanitizeState(raw){
   if(raw.menuUse&&typeof raw.menuUse==='object'){ for(const k in raw.menuUse){ const v=parseInt(raw.menuUse[k]); if(Number.isFinite(v)&&v>0)out.menuUse[String(k).slice(0,40)]=v; } }
   out.catMemory={};
   if(raw.catMemory&&typeof raw.catMemory==='object'){ for(const k in raw.catMemory){ const v=_str(raw.catMemory[k],64); if(v&&catIds.has(v))out.catMemory[String(k).slice(0,80)]=v; } }
+  out.bills=(Array.isArray(raw.bills)?raw.bills:[]).slice(0,500).map(b=>({id:_str(b.id,64)||uid(),desc:_str(b.desc,120),amount:Math.abs(_num(b.amount)),due:_date(b.due),categoryId:catIds.has(b.categoryId)?b.categoryId:null})).filter(b=>b.amount>0);
   out.splits=(Array.isArray(raw.splits)?raw.splits:[]).slice(0,3000).map(s=>{
     if(s.kind==='settle')return {id:_str(s.id,64)||uid(),kind:'settle',date:_date(s.date),amount:Math.abs(_num(s.amount)),dir:_enum(s.dir,['partner_to_me','me_to_partner'],'partner_to_me')};
     return {id:_str(s.id,64)||uid(),kind:'exp',date:_date(s.date),desc:_str(s.desc,120),total:Math.abs(_num(s.total)),payer:_enum(s.payer,['me','partner'],'me'),myShare:Math.max(0,_num(s.myShare)),partnerShare:Math.max(0,_num(s.partnerShare))};
@@ -765,7 +767,16 @@ function viewOverview(){
     <div style="font-size:12px;font-weight:600;color:var(--neg);margin-bottom:6px">Atenção</div>
     ${budgetWarns.map(a=>`<div style="font-size:13px;padding:3px 0">${esc(a)}</div>`).join('')}
   </section>`:'';
-  const alertsHtml=dueHtml+warnHtml;
+  const pendBills=[...(S.bills||[])].sort((a,b)=>a.due.localeCompare(b.due));
+  const billsHtml=pendBills.length?`<section class="card" style="padding:12px 14px;margin-bottom:14px" data-openbills>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><div style="font-size:12px;font-weight:600;color:var(--muted)">A pagar (boletos)</div><div class="num" style="font-weight:700;color:var(--neg)">${brl(pendBills.reduce((s,b)=>s+b.amount,0))}</div></div>
+    ${pendBills.slice(0,4).map(b=>`<div style="display:flex;align-items:center;gap:10px;padding:6px 0">
+      <div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(b.desc||'Boleto')}</div>
+        <div style="font-size:11px;color:var(--muted)">vence ${billDateShort(b.due)} · ${brl(b.amount)}</div></div>
+      <button class="btn sm" data-billpay="${b.id}">Pagar</button></div>`).join('')}
+    ${pendBills.length>4?`<div style="font-size:12px;color:var(--accent);margin-top:6px">ver todos (${pendBills.length})</div>`:''}
+  </section>`:'';
+  const alertsHtml=dueHtml+warnHtml+billsHtml;
   // saúde financeira (mês)
   let healthHtml='';
   if(ui.period==='month'&&inc>0){
@@ -1191,9 +1202,11 @@ function forecastData(){
     const parcelas=items.reduce((a,t)=>a+t.amount,0);
     const fixos = i===0 ? 0 : fxMonthly;
     const renda = i===0 ? 0 : rdMonthly;
-    const total=parcelas+subsMonthly+fixos;
+    const boletos=(S.bills||[]).filter(b=>sameMonth(parseD(b.due),d)).reduce((a,b)=>a+b.amount,0);
+    const total=parcelas+subsMonthly+fixos+boletos;
     if(i>0) proj = proj + renda - total; // saldo projetado ao fim do mês
-    out.push({d,items,parcelas,assin:subsMonthly,fixos,renda,total,projCash:proj});
+    else proj = proj - boletos; // boletos deste mês ainda a pagar reduzem o saldo projetado
+    out.push({d,items,parcelas,assin:subsMonthly,fixos,boletos,renda,total,projCash:proj});
   }
   return out;
 }
@@ -1248,7 +1261,8 @@ function drawForecastChart(){
   charts.fcbars=new Chart(bc,{type:'bar',data:{labels:data.map(m=>mShort(m.d)),datasets:[
     {label:'Parcelas',data:data.map(m=>m.parcelas),backgroundColor:cssv('--neg'),borderRadius:5,maxBarThickness:30,stack:'s'},
     {label:'Fixos',data:data.map(m=>m.fixos),backgroundColor:'#D99A2B',borderRadius:5,maxBarThickness:30,stack:'s'},
-    {label:'Assinaturas',data:data.map(m=>m.assin),backgroundColor:cssv('--accent'),borderRadius:5,maxBarThickness:30,stack:'s'}]},
+    {label:'Assinaturas',data:data.map(m=>m.assin),backgroundColor:cssv('--accent'),borderRadius:5,maxBarThickness:30,stack:'s'},
+    {label:'Boletos',data:data.map(m=>m.boletos||0),backgroundColor:'#9b8cff',borderRadius:5,maxBarThickness:30,stack:'s'}]},
     options:{responsive:true,maintainAspectRatio:false,
       onClick:(e,els)=>{if(els&&els.length){const m=data[els[0].index];if(m)openForecastMonth(m);}},
       plugins:{legend:{labels:{color:ink,boxWidth:10,boxHeight:10,usePointStyle:true,font:{family:'Inter',size:12}}},tooltip:{callbacks:{label:c=>c.dataset.label+': '+brl(c.raw)}}},
@@ -1295,6 +1309,8 @@ function wireViewEvents(){
   $$('[data-faturas]').forEach(el=>el.onclick=openFaturasAbertas);
   $$('[data-paycard]').forEach(el=>el.onclick=(e)=>{e.stopPropagation();openPayInvoice(el.dataset.paycard);});
   $$('[data-lancsub]').forEach(el=>el.onclick=(e)=>{e.stopPropagation();lancarSub(el.dataset.lancsub);});
+  $$('[data-openbills]').forEach(el=>el.onclick=openBills);
+  $$('[data-billpay]').forEach(el=>el.onclick=(e)=>{e.stopPropagation();payBill(el.dataset.billpay);});
   $$('[data-h]').forEach(el=>el.onclick=()=>{ui.horizon=parseInt(el.dataset.h);render();});
   $$('[data-fc]').forEach(el=>el.onclick=()=>{const k=el.dataset.fc;ui.fcOpen.has(k)?ui.fcOpen.delete(k):ui.fcOpen.add(k);render();});
   const g=$('#addSub');if(g)g.onclick=()=>openSub();
@@ -1680,7 +1696,7 @@ function openCard(id){
 
 /* menu */
 const MENU_DEFAULT=['mImportCsv','mImportPdf','mSplit','mCofrinho','mGoals','mReport'];
-const MENU_EXTRA=['mBudgets','mCats','mTransfer','mAsk','mCatAI'];
+const MENU_EXTRA=['mBudgets','mCats','mTransfer','mBills','mAsk','mCatAI'];
 const MENU_POOL=MENU_DEFAULT.concat(MENU_EXTRA);
 function menuFeatures(){
   return {
@@ -1691,6 +1707,7 @@ function menuFeatures(){
     mGoals:{label:'Metas de economia',ic:'<span style="font-size:18px;color:var(--accent)">◎</span>',small:'reserva, viagem, objetivos'},
     mReport:{label:'Relatório',ic:svgIcon('chart',20),small:'do mês ou do ano'},
     mBudgets:{label:'Orçamentos',ic:'<span style="color:var(--accent)">◑</span>',small:'metas de gasto por categoria'},
+    mBills:{label:'Contas a pagar',ic:'<span style="color:var(--accent)">◳</span>',small:'boletos avulsos, uma vez só'},
     mCats:{label:'Categorias',ic:'<span style="color:var(--accent)">◍</span>',small:(S.categories.length)+' cadastradas'},
     mTransfer:{label:'Transferência',ic:'<span style="color:var(--accent)">⇄</span>',small:'entre contas ou para o cofrinho'},
     mSplit:{label:'Divisão de despesas',ic:'<span style="color:var(--accent)">÷</span>',small:'racha: quem deve a quem'},
@@ -1760,6 +1777,7 @@ function openMenu(){
   $('#mInstall').onclick=installApp;
   $('#mNotif').onclick=enableNotifications;
   $('#mTransfer').onclick=openTransfer;
+  { const el=$('#mBills'); if(el)el.onclick=openBills; }
   $('#mImportPdf').onclick=()=>pickFile('pdf');
   $('#mCats').onclick=openCats;
   $('#mBudgets').onclick=openBudgets;
@@ -2036,6 +2054,7 @@ function localReminders(){
     if(payDay){ const dp=dUntil(payDay); if(dp<=3)out.push({kind:'fixo_vence',fixo:f,amount:f.amount,dias:dp,pay:true,note:(f.day&&f.day>payDay)?('vence dia '+f.day):''}); }
     else { const dd=dUntil(f.day||1); if(dd<=3)out.push({kind:'fixo_vence',fixo:f,amount:f.amount,dias:dd}); }
   });
+  (S.bills||[]).forEach(b=>{ const dd=Math.round((parseD(b.due)-today)/86400000); if(dd<=3&&dd>=-60)out.push({kind:'boleto',bill:b,amount:b.amount,dias:dd}); });
   out.sort((a,b)=>a.dias-b.dias);
   return out;
 }
@@ -2102,6 +2121,15 @@ function openNotifications(){
           <div class="sheet-actions"><button class="btn ghost" data-rimp="1">Importar fatura</button></div>
         </section>`;
       }
+      if(rm.kind==='boleto'){
+        const atraso=rm.dias<0;
+        const txt=atraso?('venceu há '+Math.abs(rm.dias)+' dia'+(Math.abs(rm.dias)>1?'s':'')+' — atrasado'):('vence '+quando);
+        return `<section class="card" style="padding:12px 14px;margin-bottom:8px;border-left:4px solid ${atraso?'var(--neg)':'#9b8cff'}">
+          <div style="display:flex;align-items:center;gap:10px"><div style="flex:1;min-width:0"><div style="font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(rm.bill.desc||'Boleto')}</div>
+            <div class="hint" style="margin:2px 0 0">Boleto · ${txt}</div></div><div class="num" style="font-weight:700;white-space:nowrap">${brl(rm.amount)}</div></div>
+          <div class="sheet-actions" style="margin-top:8px"><button class="btn" data-rpaybill="${rm.bill.id}">Pagar</button></div>
+        </section>`;
+      }
       const flinha = rm.pay ? ('Seu dia de pagar '+quando+(rm.note?' · '+rm.note:'')) : ('Gasto fixo vence '+quando+(rm.fixo.day?' · dia '+rm.fixo.day:''));
       return `<section class="card" style="padding:12px 14px;margin-bottom:8px;border-left:4px solid #D99A2B">
         <div style="display:flex;align-items:center;gap:10px"><div style="flex:1;min-width:0"><div style="font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(rm.fixo.name)}</div>
@@ -2116,6 +2144,7 @@ function openNotifications(){
   const ia=$('#nInvAcc'); if(ia)ia.onclick=async()=>{ try{await acceptCouple(inv.id);}catch(e){alert('Erro ao aceitar: '+e.message);return;} pushNotify(inv.member_a,'Caixa — divisão',(authUser.email||'Seu parceiro(a)')+' aceitou seu convite'); await refreshNotifs(); openNotifications(); };
   const ir=$('#nInvRej'); if(ir)ir.onclick=async()=>{ if(!confirm('Recusar o convite de divisão?'))return; try{await sb.from('couples').update({member_b:authUser.id,b_email:(authUser.email||'').toLowerCase(),status:'rejected'}).eq('id',inv.id);}catch(e){alert('Erro: '+e.message);} pushNotify(inv.member_a,'Caixa — divisão',(authUser.email||'O convidado')+' recusou seu convite'); await refreshNotifs(); closeSheet(); };
   $$('[data-rpay]').forEach(el=>el.onclick=()=>openPayInvoice(el.dataset.rpay));
+  $$('[data-rpaybill]').forEach(el=>el.onclick=()=>payBill(el.dataset.rpaybill));
   $$('[data-rimp]').forEach(el=>el.onclick=()=>pickFile('pdf'));
   $$('[data-ndismiss]').forEach(el=>el.onclick=async()=>{ try{await sb.from('couples').update({status:'dismissed'}).eq('id',el.dataset.ndismiss);}catch(e){alert('Erro: '+e.message);} await refreshNotifs(); openNotifications(); });
   $$('[data-napp]').forEach(el=>el.onclick=async()=>{ const it=(notif.pending||[]).find(x=>x.id===el.dataset.napp); try{await approveItem(el.dataset.napp);}catch(e){alert('Erro: '+e.message);} if(it)pushNotify(it.created_by,'Caixa — divisão','Sua despesa/acerto foi aprovado'); await refreshNotifs(); openNotifications(); });
@@ -2355,14 +2384,71 @@ function openNetworthAt(label,D){
 function openForecastMonth(m){
   openSheet(`<h2>${esc(mFull(m.d))}</h2>
     <div class="subtotal"><div><div style="font-size:12px;color:var(--muted);font-weight:600">comprometido no mês</div>
-      <div style="font-size:12px;color:var(--muted);margin-top:4px">parcelas ${brl(m.parcelas)} · assin. ${brl(m.assin)}${m.fixos?' · fixos '+brl(m.fixos):''}</div></div>
+      <div style="font-size:12px;color:var(--muted);margin-top:4px">parcelas ${brl(m.parcelas)} · assin. ${brl(m.assin)}${m.fixos?' · fixos '+brl(m.fixos):''}${m.boletos?' · boletos '+brl(m.boletos):''}</div></div>
       <div class="v num" style="color:var(--neg)">${brl(m.total)}</div></div>
     ${m.projCash!=null?`<p class="hint" style="margin:0 0 10px">Saldo projetado ao fim do mês: <b class="num" style="color:${m.projCash>=0?'var(--pos)':'var(--neg)'}">${brl(m.projCash)}</b></p>`:''}
+    ${(()=>{const bs=(S.bills||[]).filter(b=>sameMonth(parseD(b.due),m.d)).sort((a,b)=>a.due.localeCompare(b.due)); return bs.length?`<div class="sec-h" style="margin:8px 2px 6px"><h2 style="font-size:13px">Boletos do mês</h2></div><section class="card" style="padding:4px 16px;margin-bottom:8px"><div class="list">${bs.map(b=>`<div class="tx"><div class="mid"><div class="d">${esc(b.desc||'Boleto')}</div><div class="m">vence ${billDateShort(b.due)}</div></div><div class="amt num out">${brl(b.amount)}</div></div>`).join('')}</div></section>`:'';})()}
     <div class="sec-h" style="margin:8px 2px 6px"><h2 style="font-size:13px">Parcelas previstas</h2></div>
     <section class="card" style="padding:4px 16px"><div class="list">${m.items.length?m.items.map(txRow).join(''):('<div class="hint" style="padding:10px 2px">Sem parcelas — só assinaturas ('+brl(m.assin)+')'+(m.fixos?' e fixos ('+brl(m.fixos)+')':'')+'.</div>')}</div></section>
     <button class="btn ghost block" id="fmBack" style="margin-top:12px">Fechar</button>`);
   $('#fmBack').onclick=closeSheet;
   $$('[data-edit]',sheet).forEach(el=>el.onclick=()=>openTx(el.dataset.edit));
+}
+/* ---------- contas a pagar avulsas (boletos) ---------- */
+function billDateShort(s){ return new Intl.DateTimeFormat('pt-BR',{day:'2-digit',month:'short'}).format(parseD(s)).replace('.',''); }
+function openBills(){
+  const bills=[...(S.bills||[])].sort((a,b)=>a.due.localeCompare(b.due));
+  const total=bills.reduce((s,b)=>s+b.amount,0);
+  const rows=bills.map(b=>{ const cat=catById(b.categoryId); return `<div class="tx">
+    <div class="ic" style="background:var(--surface-2);color:var(--muted)">◳</div>
+    <div class="mid"><div class="d">${esc(b.desc||'Boleto')}</div><div class="m">vence ${billDateShort(b.due)}${cat?' · '+esc(cat.name):''}</div></div>
+    <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px"><div class="amt num out">${brl(b.amount)}</div>
+      <div style="display:flex;gap:6px"><button class="btn sm ghost" data-billedit="${b.id}">editar</button><button class="btn sm" data-billpay="${b.id}">Pagar</button></div></div></div>`;}).join('')||emptyInline('Nenhum boleto a pagar');
+  openSheet(`<h2>Contas a pagar</h2>
+    ${bills.length?`<div class="subtotal" style="margin-bottom:10px"><div><div style="font-size:12px;color:var(--muted);font-weight:600">total a pagar</div></div><div class="v num" style="color:var(--neg)">${brl(total)}</div></div>`:''}
+    <button class="btn block" id="billNew">+ Novo boleto</button>
+    <section class="card" style="padding:4px 16px;margin-top:12px"><div class="list">${rows}</div></section>
+    <button class="btn ghost block" id="billBack" style="margin-top:12px">Voltar</button>
+    <p class="hint" style="margin-top:10px">Boletos avulsos (uma vez só). Enquanto pendentes, aparecem na Previsão e nos lembretes, mas só saem do seu caixa quando você marcar como pago.</p>`);
+  $('#billNew').onclick=()=>openBillEdit();
+  $('#billBack').onclick=openMenu;
+  $$('[data-billpay]').forEach(el=>el.onclick=()=>payBill(el.dataset.billpay));
+  $$('[data-billedit]').forEach(el=>el.onclick=()=>openBillEdit(el.dataset.billedit));
+}
+function openBillEdit(id){
+  const b=id?(S.bills||[]).find(x=>x.id===id):null;
+  const expCats=S.categories.filter(c=>c.kind==='expense');
+  openSheet(`<h2>${b?'Editar boleto':'Novo boleto'}</h2>
+    <div class="field"><label>Descrição</label><input id="blDesc" placeholder="Ex.: IPTU, conta de luz" value="${b?esc(b.desc):''}"></div>
+    <div class="row2"><div class="field"><label>Valor</label><input id="blAmt" type="number" step="0.01" inputmode="decimal" placeholder="0,00" value="${b&&b.amount?b.amount:''}"></div>
+      <div class="field"><label>Vencimento</label><input id="blDue" type="date" value="${b?b.due:todayStr()}"></div></div>
+    <div class="field"><label>Categoria (opcional)</label><select id="blCat"><option value="">— nenhuma —</option>${expCats.map(c=>`<option value="${c.id}" ${b&&b.categoryId===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
+    <div class="sheet-actions">${b?`<button class="btn ghost" id="blDel" style="color:var(--neg)">Excluir</button>`:'<span></span>'}<button class="btn" id="blSave">Salvar</button></div>`);
+  $('#blSave').onclick=()=>{
+    const amt=Math.abs(parseFloat($('#blAmt').value)||0); if(!amt){$('#blAmt').focus();return;}
+    const rec={desc:$('#blDesc').value.trim()||'Boleto',amount:amt,due:$('#blDue').value||todayStr(),categoryId:$('#blCat').value||null};
+    S.bills=S.bills||[];
+    if(b)Object.assign(b,rec); else S.bills.push({id:uid(),...rec});
+    save(); openBills();
+  };
+  const del=$('#blDel'); if(del)del.onclick=()=>{ if(confirm('Excluir este boleto?')){ S.bills=S.bills.filter(x=>x.id!==id); save(); openBills(); } };
+}
+function payBill(id){
+  const b=(S.bills||[]).find(x=>x.id===id); if(!b)return;
+  if(!S.accounts.length){ alert('Crie uma conta antes de pagar.'); return; }
+  openSheet(`<h2>Pagar boleto</h2>
+    <p class="hint" style="margin:0 0 10px">${esc(b.desc||'Boleto')} · ${brl(b.amount)} · vence ${billDateShort(b.due)}</p>
+    <div class="field"><label>Pagar com</label><select id="pbAcc">${S.accounts.map(a=>`<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></div>
+    <div class="field"><label>Data do pagamento</label><input id="pbDate" type="date" value="${todayStr()}"></div>
+    <div class="sheet-actions"><button class="btn ghost" id="pbCancel">Cancelar</button><button class="btn" id="pbSave">Confirmar pagamento</button></div>`);
+  $('#pbCancel').onclick=openBills;
+  $('#pbSave').onclick=()=>{
+    const acc=$('#pbAcc').value||null, date=$('#pbDate').value||todayStr();
+    S.transactions.push({id:uid(),type:'expense',amount:b.amount,desc:b.desc||'Boleto',categoryId:b.categoryId||null,date,account:acc,card:null});
+    S.bills=S.bills.filter(x=>x.id!==id);
+    save(); closeSheet(); render();
+    alert('Boleto pago: '+brl(b.amount)+'. Saiu do caixa.');
+  };
 }
 function openPayDay(){
   let opts='<option value="0"'+(!S.payDay?' selected':'')+'>No vencimento de cada conta</option>';
