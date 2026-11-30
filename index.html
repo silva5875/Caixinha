@@ -227,6 +227,21 @@ details.mgroup .menu-item{padding-left:14px;padding-right:14px;border-top:1px so
 @media (max-width:330px){
   .hero .bal{font-size:26px}
 }
+.lockscreen{position:fixed;inset:0;z-index:9999;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:24px;padding-top:calc(24px + env(safe-area-inset-top,0px));padding-bottom:calc(24px + env(safe-area-inset-bottom,0px))}
+.lock-title{font-weight:700;font-size:20px}
+.lock-sub{font-size:13px;color:var(--muted);margin-top:2px}
+.lock-dots{display:flex;gap:16px;margin:2px 0}
+.lock-dot{width:14px;height:14px;border-radius:50%;border:2px solid var(--accent);transition:background .12s}
+.lock-dot.on{background:var(--accent)}
+.lock-msg{font-size:13px;color:var(--neg);min-height:18px}
+.lock-pad{display:grid;grid-template-columns:repeat(3,70px);gap:14px;justify-content:center}
+.lock-key{height:70px;border-radius:50%;border:1px solid var(--line);background:var(--surface);font-size:24px;font-weight:600;color:var(--ink);display:grid;place-items:center}
+.lock-key:active{background:var(--surface-2)}
+.lock-key.blank{border:0;background:0;pointer-events:none}
+.lock-link{color:var(--accent);font-size:13px;background:0;border:0;margin-top:4px}
+@keyframes shake{10%,90%{transform:translateX(-2px)}20%,80%{transform:translateX(4px)}30%,50%,70%{transform:translateX(-7px)}40%,60%{transform:translateX(7px)}}
+.shake{animation:shake .4s}
+@media (max-width:330px){ .lock-pad{grid-template-columns:repeat(3,62px);gap:12px} .lock-key{height:62px} }
 .hidden{display:none!important}
 .file{display:none}
 </style>
@@ -1724,6 +1739,7 @@ function openMenu(){
     <details class="mgroup"><summary>Ajustes do app</summary>
       <button class="menu-item" id="mReminders"><span class="mi">◔</span><div>Lembretes de vencimento<small>${S.notifOff?'desligados — tocar para ligar':'ligados — tocar para desligar'}</small></div></button>
       <button class="menu-item" id="mPayDay"><span class="mi">◷</span><div>Dia de pagamento<small>${S.payDay?('todo dia '+S.payDay):'no vencimento de cada conta'}</small></div></button>
+      <button class="menu-item" id="mLock"><span class="mi">⬟</span><div>Bloqueio do app<small>${getPinCfg()?'PIN ativo — tocar para gerenciar':'proteger a abertura com PIN'}</small></div></button>
       <button class="menu-item" id="mNotif"><span class="mi">◔</span><div>Notificações no celular<small>receber avisos mesmo com o app fechado</small></div></button>
       <button class="menu-item" id="mTheme"><span class="mi">◐</span><div>Tema claro / escuro<small>alternar aparência</small></div></button>
       <button class="menu-item" id="mInstall"><span class="mi">⇩</span><div>Instalar app<small>ícone na tela inicial, tela cheia</small></div></button>
@@ -1739,6 +1755,7 @@ function openMenu(){
   $('#mImportCsv').onclick=()=>pickFile('csv');
   $('#mReminders').onclick=()=>{ S.notifOff=!S.notifOff; save(); refreshNotifs(); closeSheet(); alert(S.notifOff?'Lembretes de vencimento desligados.':'Lembretes de vencimento ligados.'); };
   $('#mPayDay').onclick=openPayDay;
+  $('#mLock').onclick=openAppLock;
   $('#mTheme').onclick=()=>{toggleTheme();};
   $('#mInstall').onclick=installApp;
   $('#mNotif').onclick=enableNotifications;
@@ -2996,6 +3013,89 @@ function seedDemo(){
 function applyTheme(t){ if(t)document.documentElement.setAttribute('data-theme',t); else document.documentElement.removeAttribute('data-theme');
   try{localStorage.setItem('caixa.theme',t||'');}catch(e){} }
 (function initTheme(){try{const t=localStorage.getItem('caixa.theme');if(t)applyTheme(t);}catch(e){}})();
+
+/* ---------- trava do app (PIN local + biometria opcional) ---------- */
+function b64FromBuf(buf){ let s=''; const a=new Uint8Array(buf); for(let i=0;i<a.length;i++)s+=String.fromCharCode(a[i]); return btoa(s); }
+function bufFromB64(b64){ const s=atob(b64); const a=new Uint8Array(s.length); for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i); return a.buffer; }
+async function pinHash(salt,pin){ const enc=new TextEncoder().encode(salt+'|'+pin); const h=await crypto.subtle.digest('SHA-256',enc); return b64FromBuf(h); }
+function getPinCfg(){ try{ return JSON.parse(localStorage.getItem('caixa.pin')||'null'); }catch(e){ return null; } }
+async function setPin(pin){ const salt=b64FromBuf(crypto.getRandomValues(new Uint8Array(12)).buffer); const hash=await pinHash(salt,pin); localStorage.setItem('caixa.pin',JSON.stringify({salt,hash})); }
+function clearPinCfg(){ localStorage.removeItem('caixa.pin'); localStorage.removeItem('caixa.biocred'); }
+let lockBuf='';
+function unlockApp(){ const el=document.getElementById('lockscreen'); if(el)el.remove(); lockBuf=''; }
+async function tryBiometric(){
+  const id=localStorage.getItem('caixa.biocred'); if(!id||!window.PublicKeyCredential)return;
+  try{ await navigator.credentials.get({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),allowCredentials:[{type:'public-key',id:bufFromB64(id)}],userVerification:'required',timeout:60000}}); unlockApp(); }catch(e){}
+}
+function showLock(){
+  if(document.getElementById('lockscreen'))return;
+  const hasBio=!!localStorage.getItem('caixa.biocred');
+  const el=document.createElement('div'); el.className='lockscreen'; el.id='lockscreen';
+  el.innerHTML=`<div style="text-align:center"><div class="lock-title">Caixa</div><div class="lock-sub">Digite seu PIN</div></div>
+    <div class="lock-dots">${[0,1,2,3].map(i=>`<div class="lock-dot"></div>`).join('')}</div>
+    <div class="lock-msg" id="lockMsg"></div>
+    <div class="lock-pad">
+      ${[1,2,3,4,5,6,7,8,9].map(n=>`<button class="lock-key" data-k="${n}">${n}</button>`).join('')}
+      ${hasBio?`<button class="lock-key" id="lockBio" aria-label="Biometria">☉</button>`:`<button class="lock-key blank"></button>`}
+      <button class="lock-key" data-k="0">0</button>
+      <button class="lock-key" id="lockDel" aria-label="Apagar">⌫</button>
+    </div>
+    <button class="lock-link" id="lockForgot">Esqueci o PIN</button>`;
+  document.body.appendChild(el); lockBuf='';
+  const dots=()=>el.querySelectorAll('.lock-dot').forEach((d,i)=>d.classList.toggle('on',i<lockBuf.length));
+  el.querySelectorAll('[data-k]').forEach(b=>b.onclick=async()=>{
+    if(lockBuf.length>=4)return; lockBuf+=b.dataset.k; dots();
+    if(lockBuf.length===4){ const cfg=getPinCfg(); const h=await pinHash(cfg.salt,lockBuf);
+      if(h===cfg.hash){ unlockApp(); }
+      else { el.querySelector('#lockMsg').textContent='PIN incorreto'; const dd=el.querySelector('.lock-dots'); dd.classList.add('shake'); setTimeout(()=>{lockBuf='';dots();dd.classList.remove('shake');},450); }
+    }
+  });
+  el.querySelector('#lockDel').onclick=()=>{ lockBuf=lockBuf.slice(0,-1); dots(); };
+  const bio=el.querySelector('#lockBio'); if(bio)bio.onclick=tryBiometric;
+  el.querySelector('#lockForgot').onclick=async()=>{ if(!confirm('Esqueci o PIN: isto vai SAIR da sua conta e limpar os dados deste aparelho. Seus dados na nuvem continuam salvos e voltam ao entrar com o Google. Continuar?'))return; clearPinCfg(); try{ if(window.sb)await sb.auth.signOut(); }catch(e){} try{ localStorage.removeItem('caixa.v1'); }catch(e){} location.reload(); };
+  if(hasBio) setTimeout(tryBiometric,300);
+}
+function lockIfNeeded(){ if(getPinCfg()) showLock(); }
+async function registerBiometric(){
+  if(!window.PublicKeyCredential){ alert('Este aparelho/navegador não suporta biometria.'); return false; }
+  try{
+    const cred=await navigator.credentials.create({publicKey:{
+      challenge:crypto.getRandomValues(new Uint8Array(32)),
+      rp:{name:'Caixa'},
+      user:{id:crypto.getRandomValues(new Uint8Array(16)),name:(window.authUser&&authUser.email)||'caixa',displayName:'Caixa'},
+      pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],
+      authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required'},
+      timeout:60000, attestation:'none'
+    }});
+    localStorage.setItem('caixa.biocred', b64FromBuf(cred.rawId)); return true;
+  }catch(e){ alert('Não consegui ativar a biometria: '+(e.message||e)); return false; }
+}
+function setPinFlow(){
+  openSheet(`<h2>Criar PIN</h2>
+    <div class="field"><label>Novo PIN (4 dígitos)</label><input id="pin1" type="password" inputmode="numeric" maxlength="4" placeholder="••••"></div>
+    <div class="field"><label>Confirme o PIN</label><input id="pin2" type="password" inputmode="numeric" maxlength="4" placeholder="••••"></div>
+    <div class="sheet-actions"><button class="btn ghost" id="pinCancel">Cancelar</button><button class="btn" id="pinSave">Salvar</button></div>`);
+  $('#pinCancel').onclick=openAppLock;
+  $('#pinSave').onclick=async()=>{ const a=($('#pin1').value||'').trim(), b=($('#pin2').value||'').trim(); if(!/^\d{4}$/.test(a)){alert('O PIN deve ter 4 dígitos.');return;} if(a!==b){alert('Os PINs não conferem.');return;} await setPin(a); closeSheet(); alert('PIN definido. Ele será pedido quando você abrir o app.'); };
+}
+function openAppLock(){
+  const has=!!getPinCfg(); const hasBio=!!localStorage.getItem('caixa.biocred');
+  openSheet(`<h2>Bloqueio do app</h2>
+    <p class="hint" style="margin:0 0 12px">Um PIN protege a abertura do app neste aparelho (pedido só quando você abre do zero). É um bloqueio de tela — não substitui o login da sua conta.</p>
+    ${has?`
+      <button class="btn block" id="alChange">Trocar PIN</button>
+      <button class="btn ghost block" id="alBio" style="margin-top:10px">${hasBio?'Desativar biometria':'Ativar biometria (Face ID / digital)'}</button>
+      <button class="btn ghost block" id="alRemove" style="margin-top:10px;color:var(--neg)">Remover bloqueio</button>
+    `:`
+      <button class="btn block" id="alSet">Criar PIN de 4 dígitos</button>
+    `}`);
+  if(has){
+    $('#alChange').onclick=setPinFlow;
+    $('#alRemove').onclick=()=>{ if(confirm('Remover o bloqueio do app?')){ clearPinCfg(); closeSheet(); alert('Bloqueio removido.'); } };
+    $('#alBio').onclick=async()=>{ if(hasBio){ localStorage.removeItem('caixa.biocred'); closeSheet(); alert('Biometria desativada.'); } else { if(await registerBiometric()){ closeSheet(); alert('Biometria ativada. Da próxima vez que abrir, ela será oferecida.'); } } };
+  } else { $('#alSet').onclick=setPinFlow; }
+}
+lockIfNeeded();
 function toggleTheme(){
   const cur=document.documentElement.getAttribute('data-theme');
   const sysDark=matchMedia('(prefers-color-scheme: dark)').matches;
