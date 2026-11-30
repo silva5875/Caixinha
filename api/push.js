@@ -89,6 +89,11 @@ function remindersFor(data, mode) {
       (fixos || []).filter((f) => f.active !== false).forEach((f) => { let nota = (f.day && f.day > payDay) ? " (vence dia " + f.day + ")" : ""; fx.push((f.name || "Fixo") + " " + brl(f.amount) + nota); });
       if (fx.length) out.push({ tag: evening ? "payfix-eve" : "payfix", title: "Seu dia de pagar — fixos", body: fx.slice(0, 4).join(" · ") });
     }
+    (data.bills || []).forEach((b) => {
+      const dd = Math.round((parseD(b.due) - today) / 86400000);
+      if (evening) { if (dd === 0) out.push({ tag: "boleto-eve-" + b.id, title: "Boleto: " + (b.desc || "a pagar"), body: "Vence HOJE · " + brl(b.amount) }); }
+      else { if (dd <= 3 && dd >= -60) { const txt = dd < 0 ? ("atrasado há " + Math.abs(dd) + " dia(s)") : ("vence " + quando(dd)); out.push({ tag: "boleto-" + b.id, title: "Boleto: " + (b.desc || "a pagar"), body: txt + " · " + brl(b.amount) }); } }
+    });
     return out;
   }
 
@@ -108,6 +113,12 @@ function remindersFor(data, mode) {
     else { if (dd <= 2) fx.push((f.name || "Fixo") + " " + quando(dd) + " (" + brl(f.amount) + ")"); }
   });
   if (fx.length) out.push({ tag: evening ? "fixos-eve" : "fixos", title: evening ? "Vencem HOJE" : "Gastos fixos a vencer", body: fx.slice(0, 4).join(" · ") });
+  // boletos avulsos: sempre pela data de vencimento (inclui atrasados)
+  (data.bills || []).forEach((b) => {
+    const dd = Math.round((parseD(b.due) - today) / 86400000);
+    if (evening) { if (dd === 0) out.push({ tag: "boleto-eve-" + b.id, title: "Boleto: " + (b.desc || "a pagar"), body: "Vence HOJE · " + brl(b.amount) }); }
+    else { if (dd <= 3 && dd >= -60) { const txt = dd < 0 ? ("atrasado há " + Math.abs(dd) + " dia(s)") : ("vence " + quando(dd)); out.push({ tag: "boleto-" + b.id, title: "Boleto: " + (b.desc || "a pagar"), body: txt + " · " + brl(b.amount) }); } }
+  });
   return out;
 }
 
