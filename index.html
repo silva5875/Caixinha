@@ -242,6 +242,12 @@ details.mgroup .menu-item{padding-left:14px;padding-right:14px;border-top:1px so
 @keyframes shake{10%,90%{transform:translateX(-2px)}20%,80%{transform:translateX(4px)}30%,50%,70%{transform:translateX(-7px)}40%,60%{transform:translateX(7px)}}
 .shake{animation:shake .4s}
 @media (max-width:330px){ .lock-pad{grid-template-columns:repeat(3,62px);gap:12px} .lock-key{height:62px} }
+#tourWrap{position:fixed;inset:0;z-index:9500}
+.tour-hole{position:fixed;border-radius:12px;box-shadow:0 0 0 9999px rgba(0,0,0,.62);transition:all .2s ease;pointer-events:none}
+.tour-tip{position:fixed;z-index:9600;max-width:300px;width:calc(100vw - 40px);background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;box-shadow:0 12px 34px rgba(0,0,0,.35);pointer-events:auto}
+.guide-item{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px}
+.guide-item h3{font-size:14px;margin:0 0 4px}
+.guide-item p{font-size:12.5px;color:var(--muted);line-height:1.5;margin:0 0 10px}
 .hidden{display:none!important}
 .file{display:none}
 </style>
@@ -1774,6 +1780,7 @@ function openMenu(){
       <button class="menu-item" id="mNotif"><span class="mi">◔</span><div>Notificações no celular<small>receber avisos mesmo com o app fechado</small></div></button>
       <button class="menu-item" id="mTheme"><span class="mi">◐</span><div>Tema claro / escuro<small>alternar aparência</small></div></button>
       <button class="menu-item" id="mInstall"><span class="mi">⇩</span><div>Instalar app<small>ícone na tela inicial, tela cheia</small></div></button>
+      <button class="menu-item" id="mGuide"><span class="mi">?</span><div>Como usar o app<small>tutorial e guia das funções</small></div></button>
       <button class="menu-item" id="mWipe" style="color:var(--neg)"><span class="mi">⌫</span><div>Apagar todos os dados<small>recomeçar do zero</small></div></button>
     </details>
   `);
@@ -1789,6 +1796,7 @@ function openMenu(){
   $('#mLock').onclick=openAppLock;
   $('#mTheme').onclick=()=>{toggleTheme();};
   $('#mInstall').onclick=installApp;
+  $('#mGuide').onclick=openGuide;
   $('#mNotif').onclick=enableNotifications;
   $('#mTransfer').onclick=openTransfer;
   { const el=$('#mBills'); if(el)el.onclick=openBills; }
@@ -3126,7 +3134,7 @@ function getPinCfg(){ try{ return JSON.parse(localStorage.getItem('caixa.pin')||
 async function setPin(pin){ const salt=b64FromBuf(crypto.getRandomValues(new Uint8Array(12)).buffer); const hash=await pinHash(salt,pin); localStorage.setItem('caixa.pin',JSON.stringify({salt,hash})); }
 function clearPinCfg(){ localStorage.removeItem('caixa.pin'); localStorage.removeItem('caixa.biocred'); }
 let lockBuf='';
-function unlockApp(){ const el=document.getElementById('lockscreen'); if(el)el.remove(); lockBuf=''; }
+function unlockApp(){ const el=document.getElementById('lockscreen'); if(el)el.remove(); lockBuf=''; try{maybeStartTour();}catch(e){} }
 async function tryBiometric(){
   const id=localStorage.getItem('caixa.biocred'); if(!id||!window.PublicKeyCredential)return;
   try{ await navigator.credentials.get({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),allowCredentials:[{type:'public-key',id:bufFromB64(id)}],userVerification:'required',timeout:60000}}); unlockApp(); }catch(e){}
@@ -3200,6 +3208,73 @@ function openAppLock(){
   } else { $('#alSet').onclick=setPinFlow; }
 }
 lockIfNeeded();
+
+/* ---------- tour guiado (1º acesso) + guia completo ---------- */
+let _tour=null;
+function finishTour(){ try{localStorage.setItem('caixa.tourDone','1');}catch(e){} const w=document.getElementById('tourWrap'); if(w)w.remove(); _tour=null; }
+function startTour(){
+  if(document.getElementById('tourWrap'))return;
+  const steps=[
+    {sel:'#tabbar', title:'Navegação', text:'Use as abas para ir entre Visão, Lançamentos, Previsão, Recorrentes e Contas.'},
+    {sel:'#fab', title:'Adicionar lançamento', text:'Toque no + para registrar uma entrada ou saída rapidamente.'},
+    {sel:'#bellBtn', title:'Notificações', text:'Seus lembretes de vencimento e os itens do casal para aprovar aparecem aqui.', optional:true},
+    {sel:'#menuBtn', title:'Menu principal', text:'Aqui ficam as funções: importar fatura e extrato, divisão de despesas, cofrinho, contas a pagar, categorizar com IA, lembretes, dia de pagamento, bloqueio do app, notificações e instalar. Ao terminar, abra o Guia completo para aprender cada uma.'},
+  ].filter(s=>{ if(!s.optional)return true; const el=document.querySelector(s.sel); return el && el.offsetParent!==null; });
+  let i=0;
+  const wrap=document.createElement('div'); wrap.id='tourWrap';
+  wrap.innerHTML='<div class="tour-hole" id="tourHole"></div><div class="tour-tip" id="tourTip"></div>';
+  document.body.appendChild(wrap);
+  _tour={};
+  const render=()=>{
+    const s=steps[i]; const el=document.querySelector(s.sel);
+    if(!el){ if(i>=steps.length-1){done();}else{i++;render();} return; }
+    const hole=$('#tourHole'), tip=$('#tourTip'); const r=el.getBoundingClientRect(), pad=8;
+    hole.style.top=(r.top-pad)+'px'; hole.style.left=(r.left-pad)+'px'; hole.style.width=(r.width+pad*2)+'px'; hole.style.height=(r.height+pad*2)+'px';
+    const last=i===steps.length-1;
+    tip.innerHTML=`<div style="font-weight:700;margin-bottom:4px">${esc(s.title)}</div><div style="font-size:13px;color:var(--muted);line-height:1.5">${esc(s.text)}</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:8px">
+        <button class="lock-link" id="tourSkip">Pular</button>
+        <div style="display:flex;gap:8px">${i>0?'<button class="btn sm ghost" id="tourPrev">Voltar</button>':''}<button class="btn sm" id="tourNext">${last?'Ver guia completo':'Próximo ('+(i+1)+'/'+steps.length+')'}</button></div>
+      </div>`;
+    tip.style.visibility='hidden';
+    requestAnimationFrame(()=>{
+      const tr=tip.getBoundingClientRect(), vh=innerHeight, vw=innerWidth, below=r.top<vh/2;
+      let top=below?(r.bottom+14):(r.top-tr.height-14);
+      let left=Math.min(Math.max(10,r.left+r.width/2-tr.width/2),vw-tr.width-10);
+      top=Math.min(Math.max(10,top),vh-tr.height-10);
+      tip.style.top=top+'px'; tip.style.left=left+'px'; tip.style.visibility='visible';
+    });
+    $('#tourSkip').onclick=finishTour;
+    $('#tourNext').onclick=()=>{ if(last)done(); else {i++;render();} };
+    const p=$('#tourPrev'); if(p)p.onclick=()=>{ i=Math.max(0,i-1); render(); };
+  };
+  const done=()=>{ finishTour(); setTimeout(openGuide,150); };
+  render();
+  const onResize=()=>{ if(_tour)render(); }; window.addEventListener('resize',onResize);
+}
+function maybeStartTour(){ let d; try{d=localStorage.getItem('caixa.tourDone');}catch(e){} if(d)return; if(document.getElementById('lockscreen'))return; if(document.getElementById('tourWrap'))return; setTimeout(startTour,600); }
+function openGuide(){
+  const sec=(key,title,desc,btn)=>`<div class="guide-item"><h3>${title}</h3><p>${desc}</p><button class="btn sm" data-guide="${key}">${btn||'Abrir'}</button></div>`;
+  openSheet(`<h2>Como usar o app</h2>
+    <p class="hint" style="margin:0 0 12px">Guia completo das funções. Toque em "Abrir" para experimentar cada uma.</p>
+    ${sec('fatura','Importar fatura (cartão)','Envie o PDF da fatura do cartão: a IA lê as compras, parcelas, assinaturas e o limite, e cria/atualiza o cartão automaticamente.')}
+    ${sec('extrato','Importar extrato (conta)','Envie o PDF do extrato (ou CSV/OFX): a IA lê entradas e saídas da conta e detecta assinaturas.')}
+    ${sec('split','Divisão de despesas (casal)','Divida gastos com outra pessoa. Convide pelo e-mail do Google; cada despesa precisa ser aprovada e o app mostra quem deve a quem.')}
+    ${sec('cofrinho','Cofrinho','Guarde dinheiro separado por mês, semestre e ano, com metas e projeção de quando você alcança.')}
+    ${sec('bills','Contas a pagar (boletos)','Cadastre boletos avulsos com vencimento. Entram na Previsão e nos lembretes; ao pagar, viram saída (uma vez só).')}
+    ${sec('catai','Categorizar com IA','A IA classifica seus lançamentos sem categoria. E aprende: quando você corrige uma loja, ela acerta nas próximas.')}
+    ${sec('menu','Lembretes de vencimento','Avisos de fatura e boletos perto do vencimento — na manhã e um reforço às 19h no dia. Ligue/desligue no menu.','Abrir menu')}
+    ${sec('payday','Dia de pagamento','Se você paga tudo num dia fixo (ex.: dia 5), os lembretes miram esse dia (avisando mesmo antes de vencer).')}
+    ${sec('lock','Bloqueio do app','Proteja a abertura com um PIN de 4 dígitos. Depois de criar o PIN, dá para ativar o desbloqueio por Face ID / digital.')}
+    ${sec('notif','Notificações no celular','Receba avisos mesmo com o app fechado (lembretes e itens do casal). Requer o app instalado na tela inicial.')}
+    ${sec('install','Instalar o app','Adicione o Caixa à tela inicial para abrir em tela cheia, offline e receber notificações.')}
+    <button class="btn ghost block" id="guideTour" style="margin-top:6px">Refazer o tour guiado</button>
+    <button class="btn ghost block" id="guideClose" style="margin-top:10px">Fechar</button>`);
+  const GF={ fatura:()=>pickFile('pdf'), extrato:()=>pickFile('csv'), split:openSplit, cofrinho:openCofrinho, bills:openBills, catai:categorizeAI, payday:openPayDay, lock:openAppLock, notif:enableNotifications, install:installApp, menu:openMenu };
+  $$('[data-guide]').forEach(el=>el.onclick=()=>{ const f=GF[el.dataset.guide]; closeSheet(); if(f)setTimeout(f,140); });
+  $('#guideClose').onclick=closeSheet;
+  $('#guideTour').onclick=()=>{ closeSheet(); try{localStorage.removeItem('caixa.tourDone');}catch(e){} setTimeout(startTour,200); };
+}
 function toggleTheme(){
   const cur=document.documentElement.getAttribute('data-theme');
   const sysDark=matchMedia('(prefers-color-scheme: dark)').matches;
@@ -3280,6 +3355,7 @@ render();
 initAuth();
 refreshNotifs();
 setTimeout(maybeNotify,2000);
+maybeStartTour();
 </script>
 </body>
 </html>
