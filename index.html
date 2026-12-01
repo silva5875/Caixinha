@@ -2746,7 +2746,8 @@ $('#fileIn').onchange=e=>{
   rd.onload=()=>{
     try{
       if(importMode==='json'){ const data=JSON.parse(rd.result);
-        if(data.transactions){S=sanitizeState(data);save();closeSheet();render();alert('Backup restaurado e validado.');}
+        if(data&&Array.isArray(data.transactions)){S=sanitizeState(data);save();closeSheet();render();alert('Backup restaurado e validado.');}
+        else{alert('Este arquivo é um JSON válido, mas não parece um backup do Caixa.');}
       } else { importStatement(rd.result,f.name); }
     }catch(err){alert('Não consegui ler esse arquivo. Verifique o formato.');}
   };
