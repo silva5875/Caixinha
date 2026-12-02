@@ -243,7 +243,9 @@ details.mgroup .menu-item{padding-left:14px;padding-right:14px;border-top:1px so
 .shake{animation:shake .4s}
 @media (max-width:330px){ .lock-pad{grid-template-columns:repeat(3,62px);gap:12px} .lock-key{height:62px} }
 #tourWrap{position:fixed;inset:0;z-index:9500}
-.tour-hole{position:fixed;border-radius:12px;box-shadow:0 0 0 9999px rgba(0,0,0,.62);transition:all .2s ease;pointer-events:none}
+.tour-hole{position:fixed;border-radius:14px;box-shadow:0 0 0 9999px rgba(0,0,0,.66);transition:all .2s ease;pointer-events:none}
+.tour-ring{position:fixed;z-index:9550;border-radius:14px;border:2.5px solid var(--accent);pointer-events:none;transition:all .2s ease;animation:tourpulse 1.4s ease-in-out infinite}
+@keyframes tourpulse{0%,100%{box-shadow:0 0 0 3px rgba(94,149,230,.30),0 0 12px rgba(94,149,230,.45)}50%{box-shadow:0 0 0 7px rgba(94,149,230,.12),0 0 22px rgba(94,149,230,.70)}}
 .tour-tip{position:fixed;z-index:9600;max-width:300px;width:calc(100vw - 40px);background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;box-shadow:0 12px 34px rgba(0,0,0,.35);pointer-events:auto}
 .guide-item{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px}
 .guide-item h3{font-size:14px;margin:0 0 4px}
@@ -3211,26 +3213,39 @@ lockIfNeeded();
 
 /* ---------- tour guiado (1º acesso) + guia completo ---------- */
 let _tour=null;
-function finishTour(){ try{localStorage.setItem('caixa.tourDone','1');}catch(e){} const w=document.getElementById('tourWrap'); if(w)w.remove(); _tour=null; }
+let _tourMenuOpen=false;
+function finishTour(){ try{localStorage.setItem('caixa.tourDone','1');}catch(e){} const w=document.getElementById('tourWrap'); if(w)w.remove(); if(_tourMenuOpen){ closeSheet(); _tourMenuOpen=false; } _tour=null; }
+function menuIsOpen(){ return !!document.getElementById('mGuide'); }
 function startTour(){
   if(document.getElementById('tourWrap'))return;
   const steps=[
-    {sel:'#tabbar', title:'Navegação', text:'Use as abas para ir entre Visão, Lançamentos, Previsão, Recorrentes e Contas.'},
-    {sel:'#fab', title:'Adicionar lançamento', text:'Toque no + para registrar uma entrada ou saída rapidamente.'},
+    {sel:'#tabbar', title:'Navegação', text:'Estas são as abas: Visão, Lançamentos, Previsão, Recorrentes e Contas. Toque nelas para navegar.'},
+    {sel:'#fab', title:'Adicionar lançamento', text:'O botão + registra uma entrada ou saída rapidamente.'},
     {sel:'#bellBtn', title:'Notificações', text:'Seus lembretes de vencimento e os itens do casal para aprovar aparecem aqui.', optional:true},
-    {sel:'#menuBtn', title:'Menu principal', text:'Aqui ficam as funções: importar fatura e extrato, divisão de despesas, cofrinho, contas a pagar, categorizar com IA, lembretes, dia de pagamento, bloqueio do app, notificações e instalar. Ao terminar, abra o Guia completo para aprender cada uma.'},
+    {sel:'#menuBtn', title:'Menu', text:'Aqui ficam todas as funções. Vou abrir o menu e te mostrar cada uma.'},
+    {menu:true, sel:'#mImportPdf', title:'Importar fatura', text:'Envie o PDF da fatura do cartão: a IA lê compras, parcelas, assinaturas e o limite, e cria/atualiza o cartão sozinho.'},
+    {menu:true, sel:'#mImportCsv', title:'Importar extrato', text:'Envie o PDF do extrato (ou CSV/OFX): a IA lê entradas e saídas da conta.'},
+    {menu:true, sel:'#mSplit', title:'Divisão de despesas', text:'Divida gastos com outra pessoa (casal). Convide pelo e-mail do Google; cada despesa é aprovada e o app mostra quem deve a quem.'},
+    {menu:true, sel:'#mCofrinho', title:'Cofrinho', text:'Guarde dinheiro separado, com metas por mês, semestre e ano.'},
+    {menu:true, sel:'#mBills', title:'Contas a pagar', text:'Cadastre boletos avulsos com vencimento. Entram na Previsão e nos lembretes; ao pagar, viram saída.'},
+    {menu:true, sel:'#mCatAI', title:'Categorizar com IA', text:'A IA classifica lançamentos sem categoria — e aprende com suas correções.'},
+    {menu:true, sel:'#mReminders', title:'Lembretes de vencimento', text:'Avisos de fatura e boletos perto do vencimento. Ligue/desligue aqui.'},
+    {menu:true, sel:'#mPayDay', title:'Dia de pagamento', text:'Se você paga tudo num dia fixo (ex.: dia 5), os lembretes miram esse dia.'},
+    {menu:true, sel:'#mLock', title:'Bloqueio do app', text:'Proteja a abertura com um PIN de 4 dígitos. Depois de criar o PIN, dá para ativar Face ID / digital.'},
+    {menu:true, sel:'#mNotif', title:'Notificações no celular', text:'Receba avisos mesmo com o app fechado (precisa instalar o app na tela inicial).'},
+    {menu:true, sel:'#mInstall', title:'Instalar o app', text:'Adicione o Caixa à tela inicial: tela cheia, offline e notificações.'},
+    {menu:true, sel:'#mGuide', title:'Como usar o app', text:'Você pode rever este guia completo aqui quando quiser. Pronto, é só isso!'},
   ].filter(s=>{ if(!s.optional)return true; const el=document.querySelector(s.sel); return el && el.offsetParent!==null; });
   let i=0;
   const wrap=document.createElement('div'); wrap.id='tourWrap';
-  wrap.innerHTML='<div class="tour-hole" id="tourHole"></div><div class="tour-tip" id="tourTip"></div>';
+  wrap.innerHTML='<div class="tour-hole" id="tourHole"></div><div class="tour-ring" id="tourRing"></div><div class="tour-tip" id="tourTip"></div>';
   document.body.appendChild(wrap);
   _tour={};
-  const render=()=>{
-    const s=steps[i]; const el=document.querySelector(s.sel);
-    if(!el){ if(i>=steps.length-1){done();}else{i++;render();} return; }
-    const hole=$('#tourHole'), tip=$('#tourTip'); const r=el.getBoundingClientRect(), pad=8;
-    hole.style.top=(r.top-pad)+'px'; hole.style.left=(r.left-pad)+'px'; hole.style.width=(r.width+pad*2)+'px'; hole.style.height=(r.height+pad*2)+'px';
-    const last=i===steps.length-1;
+  const place=(el)=>{
+    const hole=$('#tourHole'), ring=$('#tourRing'), tip=$('#tourTip'); const r=el.getBoundingClientRect(), pad=8;
+    const box={top:r.top-pad,left:r.left-pad,w:r.width+pad*2,h:r.height+pad*2};
+    [hole,ring].forEach(x=>{ x.style.top=box.top+'px'; x.style.left=box.left+'px'; x.style.width=box.w+'px'; x.style.height=box.h+'px'; });
+    const s=steps[i], last=i===steps.length-1;
     tip.innerHTML=`<div style="font-weight:700;margin-bottom:4px">${esc(s.title)}</div><div style="font-size:13px;color:var(--muted);line-height:1.5">${esc(s.text)}</div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:8px">
         <button class="lock-link" id="tourSkip">Pular</button>
@@ -3238,9 +3253,9 @@ function startTour(){
       </div>`;
     tip.style.visibility='hidden';
     requestAnimationFrame(()=>{
-      const tr=tip.getBoundingClientRect(), vh=innerHeight, vw=innerWidth, below=r.top<vh/2;
-      let top=below?(r.bottom+14):(r.top-tr.height-14);
-      let left=Math.min(Math.max(10,r.left+r.width/2-tr.width/2),vw-tr.width-10);
+      const tr=tip.getBoundingClientRect(), vh=innerHeight, vw=innerWidth, below=(box.top+box.h/2)<vh/2;
+      let top=below?(box.top+box.h+14):(box.top-tr.height-14);
+      let left=Math.min(Math.max(10,box.left+box.w/2-tr.width/2),vw-tr.width-10);
       top=Math.min(Math.max(10,top),vh-tr.height-10);
       tip.style.top=top+'px'; tip.style.left=left+'px'; tip.style.visibility='visible';
     });
@@ -3248,7 +3263,21 @@ function startTour(){
     $('#tourNext').onclick=()=>{ if(last)done(); else {i++;render();} };
     const p=$('#tourPrev'); if(p)p.onclick=()=>{ i=Math.max(0,i-1); render(); };
   };
-  const done=()=>{ finishTour(); setTimeout(openGuide,150); };
+  const render=()=>{
+    const s=steps[i];
+    // transições de menu
+    if(s.menu){ if(!menuIsOpen()){ openMenu(); _tourMenuOpen=true; } }
+    else { if(_tourMenuOpen){ closeSheet(); _tourMenuOpen=false; } }
+    const run=()=>{
+      const el=document.querySelector(s.sel);
+      if(!el){ if(i>=steps.length-1){done();}else{i++;render();} return; }
+      if(s.menu){ const d=el.closest('details.mgroup'); if(d&&!d.open)d.open=true; try{el.scrollIntoView({block:'center'});}catch(e){} }
+      setTimeout(()=>place(el), s.menu?130:0);
+    };
+    // dá tempo do menu abrir/expandir antes de medir
+    setTimeout(run, (s.menu&&!menuIsOpen())?140:20);
+  };
+  const done=()=>{ finishTour(); setTimeout(openGuide,180); };
   render();
   const onResize=()=>{ if(_tour)render(); }; window.addEventListener('resize',onResize);
 }
